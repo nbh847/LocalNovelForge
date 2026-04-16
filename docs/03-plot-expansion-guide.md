@@ -1,36 +1,34 @@
-# LocalNovelForge 情节扩展训练完整指南
+# LocalNovelForge 续写训练完整指南
 
 ## 一、项目目标
 
 ### 核心目标
 
-**持续投喂小说 → 训练模型学习风格 → 输入情节输出场景**
+**一书一模型 → 独立风格 → 互不影响 → 灵活切换**
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                    持续训练流程                               │
+│                    每本书独立训练                             │
 └─────────────────────────────────────────────────────────────┘
 
-训练小说A（短篇5万字）
-      ↓
-训练小说B（中篇20万字）
-      ↓
-训练小说C（长篇100万字）
-      ↓
-        ...
+训练《哈利波特》 → 生成 harry_potter/ 适配器
+训练《三体》     → 生成 three_body/     适配器
+训练《金庸小说》 → 生成 jin_yong/       适配器
+训练《我的作品》 → 生成 my_novel_01/    适配器
+      ...
 
 使用时：
-输入："主角在深夜街道遇到神秘黑衣人，对方递给他一封信后消失。"
-      ↓
-输出：【500-1500字完整场景，符合所有训练小说的融合风格】
+1. 选择要续写的书（如：哈利波特）
+2. 输入上文："哈利醒来后，发现自己躺在霍格沃茨的医院病房..."
+3. 输出续写：【500-1500字，纯正哈利波特风格】
 ```
 
 ### 任务定义
 
-| 输入 | 输出 | 扩展比 |
-|------|------|--------|
-| 简要情节（20-100字） | 完整场景（200-1500字） | 5-30倍 |
-| 包含核心要素 | 环境+动作+对话+心理 | 风格一致 |
+| 输入 | 输出 | 任务 |
+|------|------|------|
+| 上文（500-1000字） | 续写（500-1500字） | 保持原作风格 |
+| 包含情节进展 | 接续故事发展 | 人物、世界观一致 |
 
 ---
 
@@ -42,42 +40,44 @@
 
 ```json
 {
-  "instruction": "将以下情节扩展成完整的场景描写，注重环境氛围、人物动作和细节刻画。",
-  "input": "主角在深夜的街道上遇到了神秘的黑衣人，对方递给他一封信后迅速消失。",
-  "output": "夜色如墨，街道空无一人...【完整场景】"
+  "instruction": "请根据以上文内容，续写接下来的故事，保持原作风格、叙事节奏和人物特点。",
+  "input": "哈利醒来后，发现自己躺在霍格沃茨的医院病房，四周是熟悉的白色帷幔...",
+  "output": "庞弗雷夫人从她的办公室走了出来，手里拿着一瓶魔药..."
 }
 ```
 
-### 2.2 持续训练策略
+### 2.2 架构设计：一书一适配器
 
-**LoRA 适配器累积**：
+**独立 LoRA 策略**：
 
 ```
-基座模型（Qwen2.5-7B-Uncensored，冻结）
+基座模型（Qwen2.5-7B-Uncensored，冻结，共享）
     ↓
-├─ LoRA v1（小说A）
-├─ LoRA v2（小说A+B）
-├─ LoRA v3（小说A+B+C）
-└─ ...
+├─ adapters/
+│   ├── harry_potter/      # 哈利波特风格 LoRA
+│   ├── three_body/        # 三体风格 LoRA
+│   ├── jin_yong/          # 金庸风格 LoRA
+│   └── my_novel_01/       # 你的作品 LoRA
 
 推理时：
-- 加载最新的LoRA → 获得所有小说的融合风格
+- 加载基座 + 指定适配器 → 纯正单本书风格
 ```
 
 **优势**：
-- ✅ 避免灾难性遗忘（学新不忘旧）
-- ✅ 风格逐渐融合
-- ✅ 可随时回退到任意版本
+- ✅ 风格纯粹：每个适配器只学习一本书
+- ✅ 灵活切换：想续写哪本就加载哪个
+- ✅ 互不影响：不同书籍不会风格混淆
+- ✅ 持续迭代：可以给单本书投喂更多内容
 
 ### 2.3 不同长度小说的处理
 
 | 小说类型 | 字数 | 处理策略 |
 |---------|------|---------|
-| 短篇 | <10万字 | 全部场景，均衡采样 |
-| 中篇 | 10-50万字 | 最多300场景，均匀分布 |
-| 长篇 | >50万字 | 最多500场景，从头到尾均匀采样 |
+| 短篇 | <5万字 | 全部用于训练 |
+| 中篇 | 5-20万字 | 滑动窗口生成样本 |
+| 长篇 | >20万字 | 均匀采样，控制样本数 |
 
-**目的**：避免长篇小说主导模型风格
+**目的**：确保每种长度都有足够的训练样本
 
 ---
 
@@ -89,67 +89,75 @@
 原始小说 (.txt)
       ↓
 ┌─────────────────┐
-│ 场景切分         │ ← 提取200-1500字的完整场景
+│ 滑动窗口切分     │ ← 生成(上文, 续写)训练对
 └────────┬────────┘
          ↓
 ┌─────────────────┐
-│ 情节摘要生成     │ ← 用API生成20-100字摘要
-└────────┬────────┘
-         ↓
-┌─────────────────┐
-│ 格式化           │ ← (指令, 摘要, 原场景)
+│ 格式化           │ ← (指令, 上文, 续写)
 └────────┬────────┘
          ↓
 训练数据 (.jsonl)
 ```
 
-### 3.2 场景切分
+### 3.2 续写样本生成
 
 ```python
-# 按段落/章节切分场景
-def split_scenes(text: str, min_length: int = 200, max_length: int = 1500):
+# 滑动窗口生成续写样本
+def generate_continuation_samples(text: str,
+                                  context_length: int = 800,
+                                  continuation_length: int = 1000,
+                                  overlap: int = 3):
     """
-    切分场景
+    生成续写训练样本
 
     规则：
-    - 按双换行分段
-    - 过滤过短（<200字）或过长（>1500字）的段落
-    - 合并短段落，拆分长段落
+    - 按章节切分
+    - 使用滑动窗口：前N章作为上文，第N+1章开头作为续写
+    - overlap确保上下文连贯
     """
-    scenes = []
-    # 实现切分逻辑
-    return scenes
+    samples = []
+    chapters = split_by_chapter(text)
+
+    for i in range(len(chapters) - overlap):
+        context = "".join(chapters[i:i+overlap])
+        continuation = chapters[i+overlap][:continuation_length]
+
+        samples.append({
+            "instruction": "请根据以上文内容，续写接下来的故事...",
+            "input": context,
+            "output": continuation
+        })
+
+    return samples
 ```
 
-### 3.3 情节摘要生成
-
-使用大模型API生成摘要：
+### 3.3 示例数据
 
 ```python
-# 摘要生成提示词
-summary_prompt = """
-请用简洁的语言概括以下场景的核心情节，不超过50字：
+# 哈利波特样本示例
+{
+    "instruction": "请根据以上文内容，续写接下来的故事，保持原作风格、叙事节奏和人物特点。",
+    "input": """
+    哈利醒来后，发现自己躺在霍格沃茨的医院病房，四周是熟悉的白色帷幔。
+    他试图坐起来，但头痛得厉害，仿佛有人在他的脑壳里放了几个烟花。
+    """,
+    "output": """
+    "躺好，亲爱的，"庞弗雷夫人的声音从帷幔外传来，"你还没完全恢复。"
 
-【场景】
-{scene}
-
-【情节摘要】
-"""
-
-# 示例
-# 输入：500字的场景描写
-# 输出："主角在深夜街道遇到神秘黑衣人，对方递给他一封信后迅速消失。"
+    帷幔被拉开，庞弗雷夫人手里拿着一瓶深绿色的魔药走了进来。
+    她的表情严肃，但眼神中带着关切。
+    """
+}
 ```
 
 ### 3.4 指令模板多样化
 
 ```python
 instruction_templates = [
-    "将以下情节扩展成完整的场景描写，注重环境氛围、人物动作和细节刻画。",
-    "根据情节梗概，写出详细的场景，保持风格一致。",
-    "扩充以下情节，加入环境描写、人物动作、对话等细节。",
-    "把这段情节写成完整的小说场景。",
-    "用小说的笔法扩展以下情节。",
+    "请根据以上文内容，续写接下来的故事，保持原作风格、叙事节奏和人物特点。",
+    "接着上文的内容，继续写下去，保持作者的写作风格。",
+    "根据以上情节，续写后续故事发展。",
+    "延续上文的故事，保持人物性格和世界观一致。",
 ]
 ```
 
@@ -182,73 +190,66 @@ huggingface-cli download \
   --local-dir ./models/base/Qwen2.5-7B-Instruct-Uncensored
 ```
 
-### 阶段3：准备第一本小说（1-2小时）
+### 阶段3：训练第一本书（2-4小时）
 
 ```bash
 # 1. 放置小说文件
-cp /path/to/novel1.txt ./data/raw/
+cp /path/to/harry_potter.txt ./data/raw/
 
-# 2. 场景切分
-python scripts/split_scenes.py \
-  --input ./data/raw/novel1.txt \
-  --output ./data/processed/novel1_scenes.jsonl
+# 2. 生成训练数据
+python scripts/generate_samples.py \
+  --input ./data/raw/harry_potter.txt \
+  --book-name "harry_potter" \
+  --output ./data/processed/harry_potter_train.jsonl
 
-# 3. 生成摘要（需要API）
-python scripts/generate_summaries.py \
-  --input ./data/processed/novel1_scenes.jsonl \
-  --output ./data/processed/novel1_summaries.jsonl
-
-# 4. 格式化为训练数据
-python scripts/format_expansion_data.py \
-  --scenes ./data/processed/novel1_scenes.jsonl \
-  --summaries ./data/processed/novel1_summaries.jsonl \
-  --output ./data/processed/train_v1.jsonl
-```
-
-### 阶段4：首次训练（2-4小时）
-
-```bash
-python scripts/train.py \
-  --model ./models/base/Qwen2.5-7B-Instruct-Uncensored \
-  --data ./data/processed/train_v1.jsonl \
-  --output ./models/adapters/lora_v1 \
+# 3. 训练
+python scripts/train_book.py \
+  --base-model ./models/base/Qwen2.5-7B-Instruct-Uncensored \
+  --data ./data/processed/harry_potter_train.jsonl \
+  --output ./models/adapters/harry_potter \
   --epochs 3
 ```
 
-### 阶段5：测试效果（30分钟）
+### 阶段4：测试续写效果（30分钟）
 
 ```bash
-python scripts/test_expansion.py \
-  --model ./models/base/Qwen2.5-7B-Instruct-Uncensored \
-  --adapter ./models/adapters/lora_v1
+python scripts/test_continuation.py \
+  --base-model ./models/base/Qwen2.5-7B-Instruct-Uncensored \
+  --adapter ./models/adapters/harry_potter
 
 # 交互式测试
-> 输入情节：主角走进茶馆，看到角落里坐着一个熟悉的身影
-> 生成场景...
+> 选择书籍: harry_potter
+> 输入上文: 哈利醒来后，发现自己躺在霍格沃茨的医院病房...
+> 生成续写...
 ```
 
-### 阶段6：持续投喂小说（每本1-3小时）
+### 阶段5：训练更多书籍（每本1-3小时）
 
 ```bash
-# 添加第二本小说
-cp /path/to/novel2.txt ./data/raw/
+# 训练第二本书
+cp /path/to/three_body.txt ./data/raw/
 
-# 处理新小说
-python scripts/process_novel.py \
-  --input ./data/raw/novel2.txt \
-  --id novel2
+python scripts/train_book.py \
+  --input ./data/raw/three_body.txt \
+  --book-name "three_body" \
+  --output ./models/adapters/three_body
 
-# 合并训练数据（包含旧数据防遗忘）
-python scripts/merge_training_data.py \
-  --novels novel1 novel2 \
-  --version 2
+# 继续训练更多书...
+python scripts/train_book.py \
+  --input ./data/raw/jin_yong.txt \
+  --book-name "jin_yong" \
+  --output ./models/adapters/jin_yong
+```
 
-# 继续训练（在v1基础上）
-python scripts/train_continual.py \
-  --base-model ./models/base/Qwen2.5-7B-Instruct-Uncensored \
-  --previous-adapter ./models/adapters/lora_v1 \
-  --data ./data/processed/combined/train_v2.jsonl \
-  --output ./models/adapters/lora_v2
+### 阶段6：给单本书持续投喂内容
+
+```bash
+# 如果想给某本书投喂更多内容（如续集）
+python scripts/train_book.py \
+  --input ./data/raw/harry_potter_book2.txt \
+  --book-name "harry_potter" \
+  --continue-from ./models/adapters/harry_potter \
+  --output ./models/adapters/harry_potter
 ```
 
 ---
@@ -259,86 +260,98 @@ python scripts/train_continual.py \
 LocalNovelForge/
 ├── data/
 │   ├── raw/                        # 原始小说
-│   │   ├── novel1.txt
-│   │   ├── novel2.txt
+│   │   ├── harry_potter.txt
+│   │   ├── three_body.txt
+│   │   ├── jin_yong.txt
 │   │   └── ...
-│   └── processed/                  # 处理后的数据
-│       ├── novel1_scenes.jsonl     # 场景
-│       ├── novel1_summaries.jsonl  # 摘要
-│       ├── train_v1.jsonl          # 第1轮训练数据
-│       └── combined/
-│           └── train_v2.jsonl      # 第2轮训练数据
+│   └── processed/                  # 处理后的训练数据
+│       ├── harry_potter_train.jsonl
+│       ├── three_body_train.jsonl
+│       └── jin_yong_train.jsonl
 │
 ├── models/
-│   ├── base/                       # 基座模型（冻结）
+│   ├── base/                       # 基座模型（冻结，共享）
 │   │   └── Qwen2.5-7B-Instruct-Uncensored/
-│   └── adapters/                   # LoRA 适配器
-│       ├── lora_v1/                # 小说1
-│       ├── lora_v2/                # 小说1+2
-│       └── lora_v3/                # 小说1+2+3
+│   └── adapters/                   # LoRA 适配器（每本书一个）
+│       ├── harry_potter/
+│       │   ├── adapter_config.json
+│       │   └── adapter_model.safetensors
+│       ├── three_body/
+│       ├── jin_yong/
+│       └── metadata.json           # 所有书籍的元数据
 │
 ├── scripts/
-│   ├── split_scenes.py             # 场景切分
-│   ├── generate_summaries.py       # 摘要生成
-│   ├── format_expansion_data.py    # 格式化
-│   ├── process_novel.py            # 处理单本小说
-│   ├── merge_training_data.py      # 合并训练数据
-│   ├── train.py                    # 首次训练
-│   ├── train_continual.py          # 持续训练
-│   └── test_expansion.py           # 测试
+│   ├── generate_samples.py         # 生成续写训练样本
+│   ├── train_book.py               # 训练单本书
+│   ├── test_continuation.py        # 测试续写效果
+│   └── list_books.py               # 列出所有已训练的书籍
 │
 ├── config/
-│   ├── train_config.yaml           # 训练配置
-│   └── continual_config.yaml       # 持续训练配置
+│   └── train_config.yaml           # 训练配置
 │
-└── metadata/
-    ├── novel_index.json            # 小说索引
-    └── training_history.json       # 训练历史
+└── src/
+    └── continuer.py                # 续写引擎
 ```
 
 ---
 
 ## 六、推理使用
 
-### 6.1 初始化模型
+### 6.1 初始化续写引擎
 
 ```python
-from scripts.expander import PlotExpander
+from src.continuer import NovelContinuer
 
-# 加载最新模型
-expander = PlotExpander(
-    base_model="./models/base/Qwen2.5-7B-Instruct-Uncensored",
-    adapter="./models/adapters/lora_v3"  # 最新版本
+# 初始化（只需一次）
+continuer = NovelContinuer(
+    base_model="./models/base/Qwen2.5-7B-Instruct-Uncensored"
 )
 ```
 
-### 6.2 扩展情节
+### 6.2 续写单本书
 
 ```python
-# 简单使用
-plot = "主角走进破旧的古董店，店内光线昏暗，架子上摆满了各种奇怪的物品。"
+# 加载要续写的书
+continuer.load_adapter("harry_potter")
 
-result = expander.expand(plot)
+# 输入上文，获取续写
+context = """
+哈利醒来后，发现自己躺在霍格沃茨的医院病房，
+四周是熟悉的白色帷幔。他试图坐起来，但头痛得厉害...
+"""
+
+result = continuer.continue_writing(
+    context=context,
+    length=800  # 续写长度
+)
+
 print(result)
-
-# 输出：800字的场景描写，包含：
-# - 古董店的氛围
-# - 主角的观察和感受
-# - 店主的出场
-# - 关键物品的描写
+# 输出：续写内容，纯正哈利波特风格
 ```
 
-### 6.3 自定义控制
+### 6.3 灵活切换书籍
 
 ```python
-# 控制输出长度
-result = expander.expand(plot, max_length=500)
+# 切换到另一本书
+continuer.load_adapter("three_body")
+result = continuer.continue_writing("汪淼走进那个神秘的房间...")
+
+# 再切换回来
+continuer.load_adapter("harry_potter")
+result = continuer.continue_writing("哈利推开门...")
+```
+
+### 6.4 自定义控制
+
+```python
+# 控制续写长度
+result = continuer.continue_writing(context, max_tokens=500)
 
 # 控制创造性（温度）
-result = expander.expand(plot, temperature=0.7)
+result = continuer.continue_writing(context, temperature=0.8)
 
 # 生成多个版本选择
-options = expander.expand_with_options(plot, num=3)
+options = continuer.continue_with_options(context, num=3)
 for i, option in enumerate(options, 1):
     print(f"\n[版本 {i}]")
     print(option)
@@ -407,78 +420,78 @@ samples_per_novel: 300            # 每本最多300场景
 
 | 维度 | 检查方法 | 合格标准 |
 |------|---------|---------|
-| **情节完整性** | 是否覆盖输入的所有要素 | 全部覆盖 |
-| **扩展丰富度** | 描写是否细致 | 5-30倍扩展 |
-| **风格一致性** | 是否符合训练风格 | 80%+相似度 |
-| **逻辑连贯性** | 场景发展是否合理 | 无明显漏洞 |
+| **风格一致性** | 是否像原作 | 80%+相似度 |
+| **情节连贯性** | 续写是否自然接续 | 逻辑合理 |
+| **人物一致性** | 人物性格是否一致 | 符合原作 |
+| **世界观一致** | 设定是否冲突 | 无矛盾 |
 | **可读性** | 是否流畅自然 | 无生硬表达 |
 
-### 8.2 风格保留检查
-
-持续训练后，检查旧风格是否保留：
+### 8.2 风格测试
 
 ```python
-# 测试每本小说的风格
-test_plots = {
-    "novel1": "小说1中的典型场景开头",
-    "novel2": "小说2中的典型场景开头",
-    "novel3": "小说3中的典型场景开头",
+# 测试每本书的风格
+test_contexts = {
+    "harry_potter": "哈利醒来后，发现自己躺在霍格沃茨...",
+    "three_body": "汪淼走进那个神秘的房间...",
+    "jin_yong": "郭靖踏上华山之巅...",
 }
 
-for novel, plot in test_plots.items():
-    result = expander.expand(plot)
-    similarity = calculate_similarity(result, original_styles[novel])
-    print(f"{novel}: 风格保留 {similarity:.1%}")
-    # 目标：每本都保留70%+的风格
+for book, context in test_contexts.items():
+    continuer.load_adapter(book)
+    result = continuer.continue_writing(context)
+    print(f"\n[{book}]")
+    print(result[:200])  # 显示前200字
 ```
 
 ---
 
 ## 九、常见问题
 
-### Q1: 训练后模型输出太短
+### Q1: 续写质量不理想
 
-**原因**：训练数据中场景太短，或max_length设置太小
+**可能原因**：
+- 训练数据不足（建议 >5万字）
+- 上文太短（建议 500-1000字）
+- 训练轮数不够
 
 **解决**：
-- 过滤掉<300字的场景
-- 设置 `max_output_length: 1500`
+- 增加训练数据量
+- 延长上文输入
+- 增加训练轮数到 5-7 epochs
+
+### Q2: 风格不像原作
+
+**可能原因**：
+- 数据质量问题（非正版/翻译版）
+- 训练不充分
+- 指令不明确
+
+**解决**：
+- 使用高质量正版文本
 - 增加训练轮数
+- 优化指令模板
 
-### Q2: 新训练后旧风格消失了
+### Q3: 续写出现矛盾
 
-**原因**：灾难性遗忘
+**可能原因**：
+- 上文信息不足
+- 模型记忆有限
 
 **解决**：
-```yaml
-# 启用旧数据重放
-replay_old_data: true
-replay_ratio: 0.15  # 提高到15%
+- 提供更长的上文
+- 在上文中强调关键设定
+- 生成后人工校验修改
 
-# 降低学习率
-learning_rate: 3e-4
-learning_rate_decay: 0.85
+### Q4: 想给单本书投喂更多内容
+
+```bash
+# 在已有适配器基础上继续训练
+python scripts/train_book.py \
+  --input ./data/raw/harry_potter_book2.txt \
+  --book-name "harry_potter" \
+  --continue-from ./models/adapters/harry_potter \
+  --output ./models/adapters/harry_potter
 ```
-
-### Q3: 长篇小说主导了风格
-
-**原因**：采样不均衡
-
-**解决**：
-```yaml
-# 严格限制每本小说的样本数
-samples_per_novel: 300
-sampling_strategy: "balanced"
-```
-
-### Q4: 生成的内容偏离输入情节
-
-**原因**：摘要质量不高，或指令不够明确
-
-**解决**：
-- 人工校验摘要质量
-- 增强指令："严格遵循以下情节，不要添加新的人物或事件"
-- 过滤低质量样本
 
 ---
 
@@ -531,24 +544,24 @@ sampling_strategy: "balanced"
 
 ---
 
-## 十二、总结
+## 十、总结
 
 ### 核心流程
 
 ```
-1. 持续投喂小说（任意长度、任意风格）
-2. 自动处理：切分场景 → 生成摘要 → 格式化
-3. LoRA增量训练：避免遗忘，风格融合
-4. 推理使用：输入情节 → 输出场景
+1. 每本书独立训练（风格纯粹，互不影响）
+2. 自动处理：生成续写训练样本
+3. LoRA 训练：每本书一个独立适配器
+4. 推理使用：选择适配器 → 续写对应书籍
 ```
 
 ### 关键优势
 
-✅ **简单**：只需投喂小说文本，自动处理
-✅ **灵活**：支持任意长度和风格的小说
-✅ **持续**：不断学习，风格逐渐融合
-✅ **可控**：输入情节框架，输出符合风格
-✅ **回退**：每个版本独立保存
+✅ **风格纯粹**：每个适配器只学习一本书
+✅ **灵活切换**：想续写哪本就加载哪个
+✅ **互不影响**：不同书籍不会风格混淆
+✅ **持续迭代**：可以给单本书投喂更多内容
+✅ **存储高效**：每个适配器仅 50-100MB
 
 ### 推荐配置
 
@@ -560,12 +573,13 @@ LoRA秩: 16
 学习率: 5e-4
 批次大小: 2 × 4 (累积)
 序列长度: 2048
-训练轮数: 3-5 epochs/轮
-持续策略: 适配器累积 + 旧数据重放
+训练轮数: 3-5 epochs/书
+架构: 一书一适配器
 ```
 
 ---
 
-**文档版本**: v2.0
-**更新日期**: 2025-03-24
+**文档版本**: v3.0
+**更新日期**: 2025-04-16
 **作者**: LocalNovelForge 项目组
+**主要变更**: 从"融合风格"改为"一书一模型"架构
