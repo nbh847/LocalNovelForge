@@ -1,0 +1,55 @@
+# LocalNovelForge 训练配置
+# 适用于单本书的 LoRA 训练
+
+# 模型配置
+model:
+  base_path: "./models/base/Qwen2.5-7B-Instruct-Uncensored"
+  max_seq_length: 2048  # 最大序列长度
+
+# LoRA 配置
+lora:
+  r: 16  # LoRA 秩
+  alpha: 32  # LoRA alpha (通常设为 2*r)
+  dropout: 0.05  # Dropout 率
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+  bias: "none"
+  task_type: "CAUSAL_LM"
+
+# 训练配置
+training:
+  num_train_epochs: 3  # 训练轮数
+  per_device_train_batch_size: 2  # 每设备 batch size
+  gradient_accumulation_steps: 4  # 梯度累积步数
+  learning_rate: 5.0e-4  # 学习率
+  weight_decay: 0.01  # 权重衰减
+  warmup_ratio: 0.03  # 预热比例
+  lr_scheduler_type: "cosine"  # 学习率调度器
+  optim: "adamw_8bit"  # 优化器 (8-bit AdamW 节省显存)
+  bf16: true  # 使用 bfloat16 (RTX 50xx 支持)
+  fp16: false  # 不使用 fp16
+  gradient_checkpointing: true  # 梯度检查点 (节省显存)
+  logging_steps: 10  # 日志记录频率
+  save_steps: 100  # 保存频率
+  save_total_limit: 3  # 最多保留几个检查点
+
+# 量化配置
+quantization:
+  load_in_4bit: true  # 4-bit 量化
+  bnb_4bit_compute_dtype: "bfloat16"
+  bnb_4bit_quant_type: "nf4"  # NF4 量化
+  bnb_4bit_use_double_quant: true  # 双重量化
+
+# 数据配置
+data:
+  context_min_length: 500  # 上文最小长度
+  context_max_length: 1000  # 上文最大长度
+  continuation_min_length: 500  # 续写最小长度
+  continuation_max_length: 1500  # 续写最大长度
+  overlap_chapters: 3  # 滑动窗口重叠章节数

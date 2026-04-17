@@ -1,0 +1,62 @@
+# LoRA 适配器目录
+
+此目录用于存放每本书训练出的 LoRA 适配器。
+
+## 目录结构
+
+```
+adapters/
+├── harry_potter/          # 哈利波特 LoRA 适配器
+│   ├── adapter_config.json
+│   ├── adapter_model.safetensors
+│   └── metadata.json
+├── three_body/            # 三体 LoRA 适配器
+│   ├── adapter_config.json
+│   ├── adapter_model.safetensors
+│   └── metadata.json
+└── metadata.json          # 所有书籍的元数据索引
+```
+
+## 元数据格式
+
+### 单本书的 metadata.json
+
+```json
+{
+  "book_name": "哈利波特",
+  "adapter_name": "harry_potter",
+  "base_model": "./models/base/Qwen2.5-7B-Instruct-Uncensored",
+  "lora_r": 16,
+  "lora_alpha": 32,
+  "num_samples": 1500,
+  "num_epochs": 3,
+  "trained_at": "2025-04-17",
+  "style_description": "哈利波特风格的 LoRA 适配器"
+}
+```
+
+### 全局 metadata.json
+
+```json
+{
+  "books": {
+    "harry_potter": {
+      "name": "哈利波特",
+      "adapter_path": "./models/adapters/harry_potter",
+      "trained_at": "2025-04-17",
+      "num_samples": 1500
+    },
+    "three_body": {
+      "name": "三体",
+      "adapter_path": "./models/adapters/three_body",
+      "trained_at": "2025-04-18",
+      "num_samples": 2000
+    }
+  },
+  "last_updated": "2025-04-18"
+}
+```
+
+## 使用说明
+
+训练新书籍时，适配器会自动保存到此目录。
